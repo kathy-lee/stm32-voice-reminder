@@ -164,7 +164,7 @@ Jumper settings on the Nucleo:
 
 E5V input rating: 4.75 to 5.25 V, at most 500 mA. The speaker amplifier is powered from the Nucleo's 5V pin and counts toward this limit.
 
-1. Keep the speaker wired as in step 3: the speaker cable stays on 5V (CN7 pin 18), GND (CN7 pin 8) and PA4 (CN7 pin 32). Do not move it; only the power cable is added in this step.
+1. Unplug the PC's USB cable from the board. Keep the speaker wired as in step 3: the speaker cable stays on 5V (CN7 pin 18), GND (CN7 pin 8) and PA4 (CN7 pin 32). Do not move it; only the power cable is added in this step.
 2. Identify the power cable wires: usually red is +5 V and black is GND. If the cable also has green and white wires (USB data), leave them unconnected and make sure their ends cannot touch any pin.
 3. Plug the power cable into the adaptor. Set the multimeter to DC volts (20 V range) and measure with the red probe on the red wire and the black probe on the black wire: expect +4.75 to +5.25 V. A negative reading means the colours are swapped. If the cable has no colour coding, this measurement tells you which wire is which. Unplug the adaptor again.
 4. With everything unplugged (adaptor and PC USB), move JP5 to E5V.
