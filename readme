@@ -1,6 +1,4 @@
 ## Steps to reproduce
-### Step 0. Preparation
-Needs arm-none-eabi-gcc, CMake, Ninja and OpenOCD installed on the PC.
 
 ### Step 1. CubeMX config and code generation
 1. Create the project from the board
@@ -70,6 +68,8 @@ If the APB1 timer clock shows a different number, change the Counter Period in s
 Expected result: a firmware/ folder in the repository containing firmware.ioc, CMakeLists.txt, Core/ and Drivers/.
 
 ### Step 2. The 1st Smoke test -- LED blink and button test (commit `3ffeeac`)
+Needs the arm-none-eabi-gcc, CMake, Ninja and OpenOCD installed on the PC.
+
 1. Connect the board:
 For bench work now, leave JP5 on U5V and plug the Nucleo into the PC by USB. The speaker does not need to be wired yet.
 2. Go to the firmware folder:
@@ -92,7 +92,16 @@ Needs the following:
   1.Adafruit STEMMA Speaker – Plug and Play Audio Amplifier
   2.Adafruit STEMMA JST-PH 2mm 3-Pin to Female Socket Cable
 
-1. With the USB still unplugged, connect the speaker with the 3-Pin to Female Socket Cable, and connect this cable with the board as following: The red wire is on 5V (CN7 pin 18), the black wire on GND, and the white wire on PA4 (CN7 pin 32). Check the three wires on the Morpho pins, then plug in the USB.
+1. With the USB still unplugged, connect the speaker to the board with the 3-pin to female socket cable:
+
+| Speaker | Socket cable | Board |
+|---|---|---|
+| 5V | red wire | 5V (CN7 pin 18) |
+| Ground | black wire | GND (CN7 pin 8) |
+| Signal | white wire | PA4 (CN7 pin 32) |
+
+   Check the wires, then plug in the USB.
+   
 2. Start the serial monitor: stty -F /dev/ttyACM0 115200 raw -echo && cat /dev/ttyACM0
 3. In `firmware/`, build and flash:
    - cmake --build build/Debug
@@ -143,7 +152,7 @@ Checks that the board runs without a PC, and that connecting or disconnecting th
 
 Needs the following:
   1. A USB-A power adaptor with a regulated 5 V output (for example "5 V DC, 3.4 A max"). Any regulated 5 V supply rated 1 A or more works; avoid unregulated adaptors and anything above 5.25 V.
-  2. A USB-A Male to DuPont Female cable.
+  2. A USB-A Male to DuPont Female cable (called the power cable below). The speaker's JST-PH to female socket cable from step 3 is called the speaker cable.
   3. A multimeter, to check voltage and polarity before connecting.
 
 Jumper settings on the Nucleo:
@@ -155,16 +164,17 @@ Jumper settings on the Nucleo:
 
 E5V input rating: 4.75 to 5.25 V, at most 500 mA. The speaker amplifier is powered from the Nucleo's 5V pin and counts toward this limit.
 
-1. Identify the cable wires: usually red is +5 V and black is GND. If the cable also has green and white wires (USB data), leave them unconnected and make sure their ends cannot touch any pin.
-2. Plug the cable into the adaptor and measure between red and black: expect 4.75 to 5.25 V, with red positive. If the cable has no colour coding, this measurement tells you which wire is which. Unplug the adaptor again.
-3. With everything unplugged (adaptor and PC USB), move JP5 to E5V.
-4. Connect red to E5V (CN7 pin 6) and black to a GND pin on the Morpho header. Check both against the labels printed on the board. Swapping +5 V and GND can damage the board.
-5. Plug the adaptor into the wall, with the PC's USB cable still unplugged.
+1. Keep the speaker wired as in step 3: the speaker cable stays on 5V (CN7 pin 18), GND (CN7 pin 8) and PA4 (CN7 pin 32). Do not move it; only the power cable is added in this step.
+2. Identify the power cable wires: usually red is +5 V and black is GND. If the cable also has green and white wires (USB data), leave them unconnected and make sure their ends cannot touch any pin.
+3. Plug the power cable into the adaptor. Set the multimeter to DC volts (20 V range) and measure with the red probe on the red wire and the black probe on the black wire: expect +4.75 to +5.25 V. A negative reading means the colours are swapped. If the cable has no colour coding, this measurement tells you which wire is which. Unplug the adaptor again.
+4. With everything unplugged (adaptor and PC USB), move JP5 to E5V.
+5. Connect the power cable's red wire to E5V (CN7 pin 6) and its black wire to a free GND pin on the Morpho header (for example CN7 pin 19 or 20; pin 8 is taken by the speaker cable). Check both against the labels printed on the board. E5V (pin 6) is not the 5V pin (pin 18) that the speaker uses. Swapping +5 V and GND can damage the board.
+6. Plug the adaptor into the wall, with the PC's USB cable still unplugged.
    Expected: LD2 blinks once a second; pressing USER plays the clip and pressing it again stops it, exactly as in step 4.
-6. While the adaptor stays on, connect the PC's USB cable. Start the serial monitor and flash once more as in step 4 (e, f).
+7. While the adaptor stays on, connect the PC's USB cable. Start the serial monitor and flash once more as in step 4 (5, 6).
    Expected: flashing and the serial monitor work as before.
-7. Start playback with USER, then unplug the PC's USB cable while the clip is playing.
+8. Start playback with USER, then unplug the PC's USB cable while the clip is playing.
    Expected: the board does not reset; LD2 keeps blinking and the clip keeps playing.
-8. Optional: with a multimeter set to a current range, in series with the +5 V wire, measure the current while idle and during playback. Record both values; the design (§3.1) requires the actual draw to stay below 500 mA.
+9. Optional: with the multimeter set to a current range, in series with the power cable's red wire, measure the current while idle and during playback. Record both values; the design (§3.1) requires the actual draw to stay below 500 mA.
 
 To go back to USB-only power from the PC: unplug the adaptor, then move JP5 back to U5V. With JP5 on E5V, the PC's USB alone does not power the board.
