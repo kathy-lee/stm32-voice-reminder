@@ -116,6 +116,37 @@ Expected result:
 ### Step 4. ADPCM speech playback with fades and button stop (commit `679a3ce`)
 Uses the same wiring as step 3. Also needs FFmpeg, Python 3 and bc on the PC.
 
+How playback works (firmware/Core/Src/main.c):
+```
+ PC (build time)                         Board (run time)
+ ───────────────                         ────────────────
+ recording.wav                           Flash: test_clip[] (ADPCM, 256-byte blocks)
+   │ tools/encode_clip.sh                  │
+   │  filter, 8 kHz, normalise             │ main loop: USER press
+   │  IMA-ADPCM encode                     │   idle    → player_start()
+   ▼                                       │   playing → player_stop()
+ audio/test_clip.adpcm                     ▼
+   │ tools/bin2c.py                      player (codec/player.c)
+   ▼                                       │ decode one block → 505 samples
+ audio/test_clip.c ──── compiled ───►      │ fade in/out, gain 0.20
+                        and flashed        │ pcm_to_dac() → 12-bit code, 2048 = silence
+                                           ▼
+                                         dac_buffer[512]   (two halves of 256)
+                                           │   ▲
+                                           │   │ half-complete / complete interrupt:
+                                           │   │ player_fill() refills the half
+                                           │   │ that has just been played
+                                           ▼   │
+                                         DMA1 Stream 5 (circular)
+                                           │  one sample per TIM6 tick, 8000 per second
+                                           ▼
+                                         DAC OUT1 → PA4 → PAM8302 amp → speaker
+```
+
+- player_start(): called from the main loop on a USER press while idle. Stores the clip and gain, decodes the first block and switches the player to playing.
+- player_stop(): called on a USER press while playing. Only sets a stop request; the 10 ms fade-out is done by player_fill().
+- player_fill(): called from the DMA interrupt for each half of dac_buffer (256 samples, 32 ms). Decodes the next blocks as needed, applies the fades and gain, handles the 2 s pause between repetitions, and writes 2048 (silence) when idle.
+
 1. Record a short speech clip yourself, 2 to 5 seconds, for example a sentence like "Time to take your medicine". Any format FFmpeg reads works (WAV, MP3, M4A); WAV is best. Leave about half a second of silence before and after the words. Recordings are personal, so the audio/ folder is ignored by Git and you have to provide your own.
 2. Put the recording in the audio/ folder, for example audio/audio_sample.mp3.
 3. From the repository root, encode it to 8 kHz IMA-ADPCM:
