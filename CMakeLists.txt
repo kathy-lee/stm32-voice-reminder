@@ -48,3 +48,11 @@ target_link_libraries(test_dataset PRIVATE dataset)
 target_compile_definitions(test_dataset PRIVATE
     VECTOR_DIR="${CMAKE_SOURCE_DIR}/tests/vectors")
 add_test(NAME dataset COMMAND test_dataset)
+
+add_library(frame STATIC codec/frame.c)
+target_include_directories(frame PUBLIC codec)
+target_link_libraries(frame PUBLIC crc)
+
+add_executable(test_frame tests/host/test_frame.c)
+target_link_libraries(test_frame PRIVATE frame)
+add_test(NAME frame COMMAND test_frame)
