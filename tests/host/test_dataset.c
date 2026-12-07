@@ -199,6 +199,44 @@ static void selected_days_without_days_is_rejected(void)
     CHECK_INT(DS_ERR_ALARM, open_err(DS_CORRUPT));
 }
 
+#define ALARM2 (ALARM0 + 2 * DS_ALARM_SIZE)   /* the "once" alarm, 2026-12-24 */
+
+static void set_once_date(uint16_t year, uint8_t month, uint8_t day)
+{
+    area[ALARM2 + 4] = (uint8_t)year;
+    area[ALARM2 + 5] = (uint8_t)(year >> 8);
+    area[ALARM2 + 6] = month;
+    area[ALARM2 + 7] = day;
+}
+
+/* Catches: a date that does not exist reaching the M3 scheduler. */
+static void impossible_once_date_is_rejected(void)
+{
+    load_vector();
+    set_once_date(2026, 2, 30);
+    reseal();
+    CHECK_INT(DS_ERR_ALARM, open_err(DS_CORRUPT));
+
+    load_vector();
+    set_once_date(2026, 2, 29);     /* 2026 is not a leap year */
+    reseal();
+    CHECK_INT(DS_ERR_ALARM, open_err(DS_CORRUPT));
+
+    load_vector();
+    set_once_date(2026, 4, 31);
+    reseal();
+    CHECK_INT(DS_ERR_ALARM, open_err(DS_CORRUPT));
+}
+
+/* Catches: leap-year rule too strict (Feb 29 in a leap year is a real date). */
+static void leap_day_is_accepted(void)
+{
+    load_vector();
+    set_once_date(2028, 2, 29);
+    reseal();
+    CHECK_INT(DS_OK, open_err(DS_VALID));
+}
+
 /* Catches: total_size beyond sectors 6–7, which would make the CRC read past the area. */
 static void oversize_total_is_rejected(void)
 {
@@ -236,6 +274,8 @@ int main(void)
     bad_alarm_field_is_rejected();
     alarm_clip_out_of_range_is_rejected();
     selected_days_without_days_is_rejected();
+    impossible_once_date_is_rejected();
+    leap_day_is_accepted();
     oversize_total_is_rejected();
     corrupt_dataset_has_no_clips();
 

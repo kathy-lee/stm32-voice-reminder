@@ -60,6 +60,15 @@ static ds_error_t check_clips(const uint8_t *base, unsigned clips, uint32_t payl
     return DS_OK;
 }
 
+/* Days in `month` (1..12) of `year`, Gregorian leap rule. */
+static unsigned days_in_month(unsigned year, unsigned month)
+{
+    static const uint8_t days[12] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+    int leap = (year % 4u == 0 && year % 100u != 0) || year % 400u == 0;
+
+    return days[month - 1] + (month == 2 && leap ? 1u : 0u);
+}
+
 static int alarm_is_valid(const uint8_t *r, unsigned i, unsigned clips)
 {
     uint8_t flags = r[1], repeat = r[2], days = r[3], month = r[6], day = r[7];
@@ -70,7 +79,8 @@ static int alarm_is_valid(const uint8_t *r, unsigned i, unsigned clips)
         return 0;
     if (repeat == REPEAT_DAYS && days == 0)
         return 0;
-    if (repeat == REPEAT_ONCE && (month < 1 || month > 12 || day < 1 || day > 31))
+    if (repeat == REPEAT_ONCE &&
+        (month < 1 || month > 12 || day < 1 || day > days_in_month(get_u16(r + 4), month)))
         return 0;
     return 1;
 }
