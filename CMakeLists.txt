@@ -38,3 +38,13 @@ target_include_directories(crc PUBLIC codec)
 add_executable(test_crc tests/host/test_crc.c)
 target_link_libraries(test_crc PRIVATE crc)
 add_test(NAME crc COMMAND test_crc)
+
+add_library(dataset STATIC codec/dataset.c)
+target_include_directories(dataset PUBLIC codec)
+target_link_libraries(dataset PUBLIC crc)
+
+add_executable(test_dataset tests/host/test_dataset.c)
+target_link_libraries(test_dataset PRIVATE dataset)
+target_compile_definitions(test_dataset PRIVATE
+    VECTOR_DIR="${CMAKE_SOURCE_DIR}/tests/vectors")
+add_test(NAME dataset COMMAND test_dataset)
