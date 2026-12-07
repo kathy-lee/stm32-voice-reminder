@@ -56,3 +56,13 @@ target_link_libraries(frame PUBLIC crc)
 add_executable(test_frame tests/host/test_frame.c)
 target_link_libraries(test_frame PRIVATE frame)
 add_test(NAME frame COMMAND test_frame)
+
+add_library(updater STATIC codec/updater.c)
+target_include_directories(updater PUBLIC codec)
+target_link_libraries(updater PUBLIC dataset frame)
+
+add_executable(test_updater tests/host/test_updater.c)
+target_link_libraries(test_updater PRIVATE updater)
+target_compile_definitions(test_updater PRIVATE
+    VECTOR_DIR="${CMAKE_SOURCE_DIR}/tests/vectors")
+add_test(NAME updater COMMAND test_updater)
