@@ -144,6 +144,12 @@ static void serve_uart(void)
     }
   }
   updater_poll(&updater);
+
+  /* A new upload replaces the clips: the button starts again at the first one. */
+  if (updater_state(&updater) == DEV_UPDATING)
+  {
+    next_clip = 0;
+  }
 }
 
 /* LD2 by state (M2 design section 7.4): IDLE short blink every 2 s, PLAYING 2 Hz,
