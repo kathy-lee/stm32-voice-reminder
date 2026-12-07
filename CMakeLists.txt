@@ -31,3 +31,10 @@ target_link_libraries(player PUBLIC ima_adpcm pcm_dac)
 add_executable(test_player tests/host/test_player.c)
 target_link_libraries(test_player PRIVATE player)
 add_test(NAME player COMMAND test_player)
+
+add_library(crc STATIC codec/crc.c)
+target_include_directories(crc PUBLIC codec)
+
+add_executable(test_crc tests/host/test_crc.c)
+target_link_libraries(test_crc PRIVATE crc)
+add_test(NAME crc COMMAND test_crc)
