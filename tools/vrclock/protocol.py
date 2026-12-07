@@ -94,7 +94,10 @@ class Link:
             self.transport.write(frame)
             deadline = self.clock() + (timeout or self.timeout)
             while self.clock() < deadline:
-                for rcmd, rseq, rpayload in self.decoder.feed(self.transport.read(64)):
+                # Ask only for what is waiting: pyserial's read(n) otherwise
+                # blocks for the whole port timeout until n bytes arrive.
+                waiting = getattr(self.transport, "in_waiting", 0)
+                for rcmd, rseq, rpayload in self.decoder.feed(self.transport.read(waiting or 1)):
                     if rcmd == cmd | 0x80 and rseq == self.seq:
                         return rpayload
         raise ProtocolError(f"no reply to {COMMAND_NAMES.get(cmd, hex(cmd))}")

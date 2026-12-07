@@ -189,3 +189,24 @@ def test_upload_confirms_with_status_after_lost_finish():
 
     link, _ = make_link(board)
     protocol.upload(link, VECTOR)        # no exception: STATUS shows the uploaded dataset
+
+
+class SerialLikeTransport(FakeTransport):
+    """Like pyserial with timeout=0.05: read(n) returns at once only when n
+    bytes are waiting; otherwise it waits for the whole timeout."""
+
+    @property
+    def in_waiting(self):
+        return sum(len(b) for t, b in self.pending if t <= self.clock.t)
+
+    def read(self, n):
+        if self.in_waiting < n:
+            self.clock.t += 0.05
+        return super().read(n)
+
+
+def test_request_does_not_wait_for_read_timeout():
+    clock = FakeClock()
+    link = protocol.Link(SerialLikeTransport(ok_board, clock), clock=clock)
+    link.request(DATA, struct.pack("<I", 32) + bytes(256))
+    assert clock.t < 0.05
