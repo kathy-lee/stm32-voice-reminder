@@ -48,18 +48,22 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
     ${CMAKE_SOURCE_DIR}/../codec/pcm_dac.c
     ${CMAKE_SOURCE_DIR}/../codec/ima_adpcm.c
     ${CMAKE_SOURCE_DIR}/../codec/player.c
+    ${CMAKE_SOURCE_DIR}/../codec/crc.c
+    ${CMAKE_SOURCE_DIR}/../codec/dataset.c
+    ${CMAKE_SOURCE_DIR}/../codec/frame.c
+    ${CMAKE_SOURCE_DIR}/../codec/updater.c
+    ${CMAKE_SOURCE_DIR}/Core/Src/storage.c
 )
 
-# The test clip is your own recording and is not in the repository.
-set(TEST_CLIP ${CMAKE_SOURCE_DIR}/../audio/test_clip.c)
-if(NOT EXISTS ${TEST_CLIP})
+# Flash sectors 6-7 (0x08040000-0x0807FFFF) hold the uploaded dataset, so the
+# firmware must stay in sectors 0-5. CubeMX may rewrite the linker script on
+# regeneration; refuse to build if the 256K limit has been lost.
+file(READ ${CMAKE_SOURCE_DIR}/STM32F446xx_FLASH.ld LINKER_SCRIPT)
+if(NOT LINKER_SCRIPT MATCHES "FLASH \\(rx\\)[ \t]*:[ \t]*ORIGIN[ \t]*=[ \t]*0x8000000,[ \t]*LENGTH[ \t]*=[ \t]*256K")
     message(FATAL_ERROR
-        "Missing ${TEST_CLIP}\n"
-        "Record a short speech clip (2-5 s), then create it from the repository root with:\n"
-        "  sh tools/encode_clip.sh path/to/recording.wav test_clip\n"
-        "and run the CMake configure step again.")
+        "STM32F446xx_FLASH.ld: FLASH LENGTH must be 256K (dataset in sectors 6-7).\n"
+        "Restore it, e.g. with: git checkout -- STM32F446xx_FLASH.ld")
 endif()
-target_sources(${CMAKE_PROJECT_NAME} PRIVATE ${TEST_CLIP})
 
 # Add include paths
 target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE

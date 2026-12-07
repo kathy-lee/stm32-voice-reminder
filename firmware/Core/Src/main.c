@@ -27,6 +27,8 @@
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
 #include "player.h"
+#include "storage.h"
+#include "updater.h"
 
 #include <string.h>
 
@@ -51,18 +53,29 @@
 /* Private variables ---------------------------------------------------------*/
 
 /* USER CODE BEGIN PV */
-/* M1 playback test: the USER button starts the compiled-in speech clip,
- * which repeats with a 2 s pause, and stops it again with a short fade. */
+/* M2: clips come from the dataset uploaded into Flash sectors 6-7. The
+ * USER button plays the stored clips one after another (repeating with a
+ * 2 s pause) and stops playback; the PC talks to the board in frames over
+ * USART2 (M2 design section 7). */
 #define PLAYBACK_GAIN_Q15 6554       /* 0.20; tone test was clean up to here */
 #define PAUSE_SAMPLES (2u * 8000u)   /* 2 s at 8 kHz */
 #define DAC_BUFFER_SAMPLES 512       /* two halves of 32 ms each */
-
-extern const uint8_t test_clip[];
-extern const size_t test_clip_len;
+#define RX_RING_SIZE 1024u           /* power of two; > one 519-byte frame */
 
 static uint16_t dac_buffer[DAC_BUFFER_SAMPLES];
 static player_t player;
 static volatile uint8_t button_pressed;
+
+static uint8_t rx_byte;                 /* HAL receives one byte at a time into here */
+static uint8_t rx_ring[RX_RING_SIZE];
+static volatile uint32_t rx_head;       /* written by the UART interrupt */
+static uint32_t rx_tail;                /* read by the main loop */
+
+static flash_ops_t flash_ops;
+static updater_t updater;
+static frame_parser_t parser;
+static uint8_t reply[FRAME_MAX];
+static unsigned next_clip;
 
 /* USER CODE END PV */
 
@@ -74,11 +87,6 @@ void SystemClock_Config(void);
 
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
-static void uart_print(const char *text)
-{
-  HAL_UART_Transmit(&huart2, (const uint8_t *)text, (uint16_t)strlen(text), 100);
-}
-
 /* The DMA plays one half of dac_buffer while the other half is refilled. */
 void HAL_DAC_ConvHalfCpltCallbackCh1(DAC_HandleTypeDef *hdac_cb)
 {
@@ -90,6 +98,113 @@ void HAL_DAC_ConvCpltCallbackCh1(DAC_HandleTypeDef *hdac_cb)
 {
   (void)hdac_cb;
   player_fill(&player, &dac_buffer[DAC_BUFFER_SAMPLES / 2], DAC_BUFFER_SAMPLES / 2);
+}
+
+/* Each received byte goes into the ring buffer; frames are parsed in the main loop. */
+void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart)
+{
+  if (huart->Instance == USART2)
+  {
+    if (rx_head - rx_tail < RX_RING_SIZE)
+    {
+      rx_ring[rx_head % RX_RING_SIZE] = rx_byte;
+      rx_head++;
+    }
+    HAL_UART_Receive_IT(&huart2, &rx_byte, 1);
+  }
+}
+
+/* A byte arriving during a Flash erase/program stall overruns the UART; HAL
+ * then stops receiving and reports the error here. Start receiving again,
+ * or the board would never hear the PC again (lost bytes are resent). */
+void HAL_UART_ErrorCallback(UART_HandleTypeDef *huart)
+{
+  if (huart->Instance == USART2)
+  {
+    HAL_UART_Receive_IT(&huart2, &rx_byte, 1);
+  }
+}
+
+/* Feeds received bytes to the frame parser and answers each complete frame. */
+static void serve_uart(void)
+{
+  while (rx_tail != rx_head)
+  {
+    uint8_t byte = rx_ring[rx_tail % RX_RING_SIZE];
+    frame_t frame;
+
+    rx_tail++;
+    if (frame_parser_push(&parser, byte, HAL_GetTick(), &frame))
+    {
+      size_t n = updater_handle(&updater, &frame, !player_is_idle(&player), reply, sizeof reply);
+      if (n > 0)
+      {
+        HAL_UART_Transmit(&huart2, reply, (uint16_t)n, 100);
+      }
+    }
+  }
+  updater_poll(&updater);
+}
+
+/* LD2 by state (M2 design section 7.4): IDLE short blink every 2 s, PLAYING 2 Hz,
+ * UPDATING 1 Hz, ERROR 5 Hz. */
+static void update_led(void)
+{
+  static int led_on = -1;
+  uint32_t now = HAL_GetTick();
+  int on;
+
+  if (!player_is_idle(&player))
+  {
+    on = (now / 250u) % 2u;
+  }
+  else if (updater_state(&updater) == DEV_UPDATING)
+  {
+    on = (now / 500u) % 2u;
+  }
+  else if (updater_state(&updater) == DEV_ERROR)
+  {
+    on = (now / 100u) % 2u;
+  }
+  else
+  {
+    on = now % 2000u < 50u;
+  }
+  if (on != led_on)
+  {
+    led_on = on;
+    if (on)
+    {
+      BSP_LED_On(LED2);
+    }
+    else
+    {
+      BSP_LED_Off(LED2);
+    }
+  }
+}
+
+/* USER button: stop a playing clip, or play the next stored clip when idle. */
+static void handle_button(void)
+{
+  const dataset_t *ds = updater_dataset(&updater);
+  const uint8_t *clip;
+  uint32_t len;
+
+  if (!player_is_idle(&player))
+  {
+    player_stop(&player);
+  }
+  else if (updater_state(&updater) == DEV_IDLE && ds != NULL && ds->clip_count > 0 &&
+           dataset_clip(ds, next_clip % ds->clip_count, &clip, &len))
+  {
+    /* The DMA interrupt also uses the player: keep it out while the
+     * player is set up (one block decode, a few tens of microseconds). */
+    __disable_irq();
+    player_start(&player, clip, len, PLAYBACK_GAIN_Q15, PAUSE_SAMPLES);
+    __enable_irq();
+    next_clip = (next_clip % ds->clip_count) + 1;
+  }
 }
 
 /* USER CODE END 0 */
@@ -128,6 +243,15 @@ int main(void)
   MX_TIM6_Init();
   MX_USART2_UART_Init();
   /* USER CODE BEGIN 2 */
+  /* Read the stored dataset (IDLE if valid, ERROR if empty or corrupt). */
+  storage_get_ops(&flash_ops);
+  updater_init(&updater, &flash_ops);
+  frame_parser_init(&parser);
+  if (HAL_UART_Receive_IT(&huart2, &rx_byte, 1) != HAL_OK)
+  {
+    Error_Handler();
+  }
+
   /* Start with the idle player: the DAC rests at mid-scale until the first
    * button press. TIM6 clocks the buffer out at 8 kHz. */
   player_fill(&player, dac_buffer, DAC_BUFFER_SAMPLES);
@@ -140,7 +264,6 @@ int main(void)
   {
     Error_Handler();
   }
-  uart_print("ready: press USER to play\r\n");
 
   /* USER CODE END 2 */
 
@@ -158,14 +281,10 @@ int main(void)
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
-    static uint32_t last_toggle;
     static uint32_t last_press;
 
-    if (HAL_GetTick() - last_toggle >= 500)
-    {
-      last_toggle = HAL_GetTick();
-      BSP_LED_Toggle(LED2);
-    }
+    serve_uart();
+    update_led();
 
     if (button_pressed)
     {
@@ -174,20 +293,7 @@ int main(void)
       if (HAL_GetTick() - last_press >= 200)
       {
         last_press = HAL_GetTick();
-        if (player_is_idle(&player))
-        {
-          /* The DMA interrupt also uses the player: keep it out while the
-           * player is set up (one block decode, a few tens of microseconds). */
-          __disable_irq();
-          player_start(&player, test_clip, test_clip_len, PLAYBACK_GAIN_Q15, PAUSE_SAMPLES);
-          __enable_irq();
-          uart_print(player_is_idle(&player) ? "clip invalid\r\n" : "play\r\n");
-        }
-        else
-        {
-          player_stop(&player);
-          uart_print("stop\r\n");
-        }
+        handle_button();
       }
     }
   }
