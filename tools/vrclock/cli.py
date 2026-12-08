@@ -13,7 +13,7 @@ import time
 from . import dataset, protocol
 
 DEFAULT_PORT = "/dev/ttyACM0"
-DEFAULT_BAUD = 115200
+DEFAULT_BAUD = 921600   # USART2 baud rate set in CubeMX
 
 
 class UsageError(Exception):
