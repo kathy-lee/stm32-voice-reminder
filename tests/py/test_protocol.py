@@ -210,3 +210,20 @@ def test_request_does_not_wait_for_read_timeout():
     link = protocol.Link(SerialLikeTransport(ok_board, clock), clock=clock)
     link.request(DATA, struct.pack("<I", 32) + bytes(256))
     assert clock.t < 0.05
+
+
+def test_upload_cancelled_by_user_sends_abort():
+    """§7.2: cancelling in the tool sends ABORT, so a new upload can start at once."""
+    calls = {"data": 0}
+
+    def board(cmd, payload):
+        if cmd == DATA:
+            calls["data"] += 1
+            if calls["data"] == 2:
+                raise KeyboardInterrupt
+        return b"\x00"
+
+    link, t = make_link(board)
+    with pytest.raises(KeyboardInterrupt):
+        protocol.upload(link, VECTOR)
+    assert t.requests[-1][0] == ABORT

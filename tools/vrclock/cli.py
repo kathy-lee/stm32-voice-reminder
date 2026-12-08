@@ -126,3 +126,8 @@ def main(argv=None) -> int:
     except protocol.ProtocolError as e:
         print(f"{args.command} failed: {e} (is the M2 firmware running?)", file=sys.stderr)
         return 1
+    except OSError as e:
+        # pyserial's SerialException is an OSError: the port failed mid-transfer.
+        print(f"error: {args.port}: {e} (is another program, e.g. the serial monitor, "
+              "using it, or was the cable unplugged?)", file=sys.stderr)
+        return 2

@@ -42,3 +42,23 @@ def test_cli_reports_unopenable_port(capsys):
     err = capsys.readouterr().err
     assert "/dev/does-not-exist" in err
     assert "Traceback" not in err
+
+
+def test_cli_reports_port_error_during_transfer(monkeypatch, capsys):
+    """Another program reading the same port (e.g. cat) makes pyserial raise
+    mid-transfer: one clear line and exit 2, no traceback."""
+    class StolenPort:
+        def write(self, data):
+            pass
+
+        def read(self, n):
+            raise OSError("device reports readiness to read but returned no data")
+
+        def reset_input_buffer(self):
+            pass
+
+    monkeypatch.setattr(cli.protocol, "open_serial", lambda port, baud: StolenPort())
+    assert cli.main(["status"]) == 2
+    err = capsys.readouterr().err
+    assert "/dev/ttyACM0" in err
+    assert "Traceback" not in err

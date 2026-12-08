@@ -126,12 +126,25 @@ def status(link) -> dict:
             "body_crc32": body_crc, "total_size": total}
 
 
+def _abort(link) -> None:
+    """Best-effort ABORT; the board may be gone, which is fine here."""
+    try:
+        link.request(ABORT, timeout=0.2)
+    except (ProtocolError, OSError):
+        pass
+
+
 def upload(link, data: bytes, progress=None) -> None:
     """Uploads a built dataset in the §7.3 order: body from offset 32, header
     last, then FINISH. Raises CommandError or ProtocolError on failure."""
     body_crc, total = dataset.header_crc_and_size(data)
-    _check(START_UPLOAD, link.request(START_UPLOAD, struct.pack("<II", total, body_crc),
-                                      timeout=START_TIMEOUT))
+    try:
+        reply = link.request(START_UPLOAD, struct.pack("<II", total, body_crc),
+                             timeout=START_TIMEOUT)
+    except KeyboardInterrupt:
+        _abort(link)
+        raise
+    _check(START_UPLOAD, reply)     # BUSY etc.: nothing started, so no ABORT
     try:
         for offset in range(dataset.HEADER_SIZE, total, CHUNK):
             chunk = data[offset:offset + CHUNK]
@@ -139,11 +152,10 @@ def upload(link, data: bytes, progress=None) -> None:
             if progress:
                 progress(offset + len(chunk), total)
         _check(DATA, link.request(DATA, struct.pack("<I", 0) + data[:dataset.HEADER_SIZE]))
-    except CommandError:
-        try:
-            link.request(ABORT)
-        except ProtocolError:
-            pass
+    except (CommandError, ProtocolError, OSError, KeyboardInterrupt):
+        # Rejected, link lost or cancelled by the user (§7.2): end the upload on
+        # the board, so a new one can start at once instead of getting BUSY.
+        _abort(link)
         raise
 
     try:
