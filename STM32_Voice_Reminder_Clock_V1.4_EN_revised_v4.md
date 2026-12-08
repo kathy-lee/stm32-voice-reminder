@@ -11,7 +11,7 @@ Develop a voice reminder clock based on the **STM32 Nucleo F446RE**. The develop
 - **PC-based configuration:** Use a graphical interface, without Whisper, an LLM, or a voice-dialogue workflow.
 - **Independent STM32 operation:** Store the active alarm configuration and voice data in internal Flash.
 - **Audio DSP as the learning focus:** Audio preprocessing, ADPCM encoding/decoding, and real-time DAC/DMA playback.
-- **Minimal hardware:** Use the Nucleo F446RE and Waveshare 3972 amplifier/speaker module, plus an external regulated 5 V supply and suitable connection cable for standalone operation. No MicroSD card, external RTC, or additional audio circuitry is required.
+- **Minimal hardware:** Use the Nucleo F446RE and the Adafruit STEMMA Speaker (PAM8302 amplifier with speaker), plus an external regulated 5 V supply and suitable connection cable for standalone operation. No MicroSD card, external RTC, or additional audio circuitry is required.
 
 ## 2. System Architecture
 
@@ -75,7 +75,7 @@ Develop a voice reminder clock based on the **STM32 Nucleo F446RE**. The develop
 | Audio per alarm | Maximum 8 seconds |
 | Compression format | IMA-ADPCM, 8 kHz, 4-bit, mono |
 | Audio storage | Approximately 32 KB per clip; approximately 192 KB for six clips (excluding headers) |
-| Storage allocation | Provisional data storage budget: approximately 256 KB for alarm metadata and compressed audio. M2 will determine the final Flash sector allocation based on compiled firmware size and storage requirements. |
+| Storage allocation | Final (M2): firmware in sectors 0–5 (256 KB, about 25 KB used); dataset (alarm metadata and compressed audio) in sectors 6–7 (0x08040000, 256 KB). |
 | Recurrence | One-time, daily, weekdays, or selected days of the week |
 | User interaction | PC GUI; on-board USER button and green LED |
 | Connectivity | ST-LINK/SWD + USB UART |
@@ -88,27 +88,25 @@ The GUI must check **the number of alarms, each recording's duration, and total 
 
 | STM32 Pin | Nucleo Board Pin | Function |
 |---|---|---|
-| PA4 | Arduino A2 | DAC Channel 1 output → Waveshare 3972 H2 INPUT (DAC signal in schematic; also available on P1 pin 5) |
+| PA4 | Arduino A2 (CN7 pin 32) | DAC Channel 1 output → STEMMA Speaker signal (white wire) |
 | PA5 | Arduino D13 | GPIO output → onboard green LED (LD2) |
 | PC13 | USER button (B1) | Stop audio playback |
-| 5V | 5V | Waveshare 3972 H1 POWER (5 V input for the LM386 amplifier) |
-| GND | GND | Waveshare 3972 H1 POWER (GND); common ground with the audio input |
+| 5V | 5V (CN7 pin 18) | STEMMA Speaker 5 V (red wire), supply of the PAM8302 amplifier |
+| GND | GND (CN7 pin 8) | STEMMA Speaker ground (black wire); common ground with the audio signal |
 
-**Pin conflict:** PA5 is shared by DAC Channel 2 and the onboard green LED (LD2). Use only **DAC Channel 1 on PA4** for audio output; keep PA5 configured as GPIO output for LD2. The Waveshare schematic shows the LM386 supply on **H1 POWER (5 V/GND)**; the **3.3 V pin on P1 does not power the amplifier**. H2 INPUT provides the DAC audio input and GND; its GND shares the module common ground.
+**Pin conflict:** PA5 is shared by DAC Channel 2 and the onboard green LED (LD2). Use only **DAC Channel 1 on PA4** for audio output; keep PA5 configured as GPIO output for LD2. The speaker connects through its JST-PH 3-pin to female socket cable (M1 readme step 3).
 
-**Standalone power:** Use a regulated external 5 V source connected to E5V (CN7 pin 6) and GND, with JP5 set to E5V (pins 2–3) and JP1 removed. Observe the E5V input rating (4.75–5.25 V, maximum 500 mA). **Operating workflow:** Power E5V first and leave it on during PC configuration, firmware flashing, UART transfer, and standalone operation. Connect the PC USB cable only after external power is present; disconnect PC USB after configuration without interrupting E5V. With JP5 on E5V, PC USB alone does not power the target MCU. Do not switch JP5 back and forth for normal setup. Verify this arrangement during M1 before treating standalone operation as validated; boot/playback testing does not by itself prove compliance with the current limit.
+**Standalone power:** Use a regulated external 5 V source connected to E5V (CN7 pin 6) and GND, with JP5 set to E5V (pins 2–3); JP6 (IDD) and both CN2 jumpers stay fitted. Observe the E5V input rating (4.75–5.25 V, maximum 500 mA). **Operating workflow:** Power E5V first and leave it on during PC configuration, firmware flashing, UART transfer, and standalone operation. Connect the PC USB cable only after external power is present; disconnect PC USB after configuration without interrupting E5V. With JP5 on E5V, PC USB alone does not power the target MCU. Do not switch JP5 back and forth for normal setup. Verify this arrangement during M1 before treating standalone operation as validated; boot/playback testing does not by itself prove compliance with the current limit.
 
 ### 3.2 Audio Output Electrical Constraints
 
-The Waveshare 3972 integrates an LM386 audio amplifier and a speaker.
+The Adafruit STEMMA Speaker integrates a PAM8302 class-D amplifier, a small speaker and a volume trim potentiometer. (V1.4 planned the Waveshare 3972 LM386 module; M1 replaced it.)
 
-- **Supply voltage:** Use 5 V for the Waveshare 3972. The LM386M-1 requires at least 4 V for operation within its specified supply range.
-- **Audio input:** STM32 PA4 (DAC Channel 1) connects to the module's audio input (labelled DAC in the schematic).
-- **Input conditioning:** The module already includes AC coupling and input attenuation (confirmed from the official Waveshare schematic). No additional external components are required for the initial prototype.
-- **Output amplitude:** A full-scale 0–3.3 V DAC waveform may overdrive the LM386 and cause clipping.
-- **Software volume control:** Scale the decoded PCM amplitude before converting it to unsigned 12-bit DAC samples, preserving the DAC midpoint at approximately 2048.
+- **Supply voltage:** 5 V from the Nucleo 5V pin (CN7 pin 18); it counts toward the E5V 500 mA limit in standalone operation.
+- **Audio input:** STM32 PA4 (DAC Channel 1) connects to the speaker's signal input.
+- **Software volume control:** Scale the decoded PCM amplitude before converting it to unsigned 12-bit DAC samples, preserving the DAC midpoint at 2048.
 
-**M1 Audio Gain Test:** Start with a low software gain (e.g., 0.03–0.05, not 1.0), gradually increase it, and evaluate the resulting playback volume, speech intelligibility, and audible clipping or distortion. This starting range is only a precaution based on the LM386 input attenuation and nominal gain, not a validated operating limit. Determine and document a suitable default gain that provides clear voice playback without noticeable distortion.
+**M1 result (gain):** Tone and speech tests settled on a default software gain of **0.20** (Q15 6554): clear speech without audible clipping. The trim potentiometer sets the final loudness; turning it down only makes playback quieter, not cleaner.
 
 ## 4. PC-Side Functional Design
 
@@ -317,6 +315,8 @@ After a successful upload, time synchronization, or button dismissal, LD2 resume
 
 **M1 ADPCM format and verification:** Define one exact on-Flash IMA-ADPCM representation, including whether the data is WAV-style blocked IMA (with per-block headers), block sizes, initial predictor/step-index handling, and nibble order. FFmpeg output must not be treated as a headerless raw nibble stream without verification. Keep FFmpeg or a reference encoder on the PC; writing a new encoder is optional, not a V1 requirement. Compile the **same STM32 C decoder** for PC-side tests and compare its decoded PCM sample-for-sample with a trusted reference decoder using identical ADPCM test vectors. Bit-exactness applies to decoding the same encoded input, not to recovering the original uncompressed recording.
 
+**M1 result (ADPCM format):** FFmpeg `adpcm_ima_wav`, 8 kHz mono, 256-byte blocks. Each block starts with a 4-byte header (int16 first sample, step index ≤ 88, one reserved byte) followed by 252 data bytes, giving 505 samples per block; low nibble first. The C decoder is bit-exact against FFmpeg on the same test vectors (host test `ima_adpcm`).
+
 **M1 playback transitions:** Hold the DAC at approximately mid-scale (12-bit value 2048) when idle, and apply short fade-in/fade-out ramps when starting and stopping playback to limit audible clicks. Check sound quality and the default software gain during M1. An external RC low-pass filter may be investigated only if actual listening tests indicate a need; it is **not** part of the V1 hardware requirements.
 
 **Technical focus:** Predictive coding, quantization error, audio sampling and resampling, real-time streaming decoding, DMA double buffering, audio distortion, and CPU/RAM measurements. CMSIS-DSP may be used later for audio algorithm experiments, but V1 should not mandate FFT or unnecessary noise suppression/AGC.
@@ -335,6 +335,8 @@ The F446RE's internal Flash cannot be overwritten arbitrarily like a regular fil
 
 **M2 design decisions:** Determine the exact 512 KB Flash sector allocation based on measured firmware size and the total data budget. Specify the minimum UART framing contract (command/version, payload length, integrity check, ACK/NACK, timeout and retry/duplicate-chunk handling) and a dataset-level identifier/checksum suitable for comparing PC and board configurations without reading back every audio byte. The concrete packet layout, checksum/sequence-number representation, and upload inactivity timeout are **not fixed in V1.4**; implement and test them in M2, including an unplugged-PC mid-upload test and verified-dataset recovery.
 
+**M2 result:** Firmware uses sectors 0–5, the dataset sectors 6–7 (2 × 128 KB, erased in about 2 s). The dataset format v1, the UART frame and command set, the stop-and-wait upload order (body first, header last, then FINISH), the 10 s inactivity timeout and the PC retry rules are specified in the M2 design, `docs/superpowers/specs/2026-12-05-m2-flash-dataset-upload-design.md`. Measured: UART at 921600 baud, a 168 KB dataset (six clips) uploads in about 7 s. The interrupted-upload recovery was tested by cancelling the PC tool mid-upload; the unplugged-PC variant was not run, as it is the same case for the board.
+
 ### 7.3 Volume and Audio Quality Require Testing
 
 8 kHz/4-bit ADPCM prioritizes storage capacity. The amplifier/speaker choice and whether the alarm is sufficiently loud must be evaluated by listening tests. 8 kHz and 16 kHz speech quality can be compared, but a higher sample rate reduces the total audio duration that can be stored. The audio output level must match the amplifier's input range.
@@ -343,7 +345,7 @@ The F446RE's internal Flash cannot be overwritten arbitrarily like a regular fil
 
 | Milestone | Deliverable | Learning focus |
 |---|---|---|
-| M1 | STM32 plays ADPCM speech; USER button stops playback; verify exact ADPCM framing/bit-exact decoding, idle DAC midpoint, click-reduction fades, and default software gain; Validate standalone 5 V power using the selected JP1/JP5 configuration, including boot and audio playback without a PC connection | ADPCM format compatibility, C decoder reference tests, DAC/DMA double buffering and listening tests |
+| M1 | STM32 plays ADPCM speech; USER button stops playback; verify exact ADPCM framing/bit-exact decoding, idle DAC midpoint, click-reduction fades, and default software gain; Validate standalone 5 V power with JP5 on E5V (JP6 and CN2 fitted), including boot and audio playback without a PC connection | ADPCM format compatibility, C decoder reference tests, DAC/DMA double buffering and listening tests |
 | M2 | Flash audio storage, UART upload, CRC verification; **finalize sector partition and minimal reliable UART protocol**, including command-state responses; select/test baud rate, measure full-dataset update time, and support GUI progress reporting | Flash-sector sizing/erase latency, stop-and-wait transfers, `BUSY`/inactivity-timeout handling, mid-upload disconnect/recovery, end-to-end transfer time and dataset identity |
 | M3 | Configure and verify startup of the onboard 32.768 kHz LSE on the confirmed MB1136-F446RE-C04 board; implement backup-register validity marker and reset-safe RTC initialization; multiple-alarm scheduling, recurrence rules, RAM per-occurrence fired guards for one-time and recurring alarms, time-sync rollback tests, missed-event/update-window reconciliation and playback-timeout behavior | RTC validity, local-time/DST limitations, interrupts, scheduling across time sync and updates |
 | M4 | PySide6 GUI, TTS, recording, and audio preprocessing | Python GUI, audio data processing |
@@ -367,3 +369,5 @@ The F446RE's internal Flash cannot be overwritten arbitrarily like a regular fil
 ---
 
 *V1.4 (2026-11-19) consolidates the V1.3 design and subsequent refinements. It confirms the NUCLEO-F446RE C04 board configuration and onboard 32.768 kHz LSE; documents the Waveshare H1/H2 audio connections and continuous-E5V power workflow (subject to M1 validation); and clarifies RTC validity, scheduling, audio verification, Flash updates, UART command handling, and error recovery, including upload inactivity timeout and per-occurrence RAM guards. The final Flash sector allocation and detailed UART protocol remain M2 implementation decisions. Complete external power loss still invalidates RTC time without backup power. No additional functional modules or dedicated measurement equipment are required. Standalone operation uses an external regulated 5 V supply and a suitable power connection cable, as specified in §3.1.*
+
+*Updated 2026-12-08 with the M1 results (STEMMA Speaker, gain 0.20, ADPCM format, E5V jumpers) and the M2 decisions (Flash split, reference to the M2 design).*
