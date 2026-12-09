@@ -72,6 +72,7 @@ Needs the arm-none-eabi-gcc, CMake, Ninja and OpenOCD installed on the PC.
 
 1. Connect the board:
 For bench work now, leave JP5 on U5V and plug the Nucleo into the PC by USB. The speaker does not need to be wired yet.
+   Note: Use a USB data cable. Some cables only charge: the board gets power, but the PC cannot talk to it. You can tell because LD1 keeps blinking red and the flash command in substep 5 fails with "Error: open failed". If you see this, change the cable. With a data cable, LD1 stays on (red when idle).
 2. Go to the firmware folder:
    cd <YOUR_PROJECT_DIR>/stm32-voice-reminder/firmware
 3. Configure the build (only needed once, or after CMake files change):
@@ -102,7 +103,7 @@ Needs the following:
 
    Check the wires, then plug in the USB.
    
-2. Start the serial monitor: stty -F /dev/ttyACM0 115200 raw -echo && cat /dev/ttyACM0
+2. Start the serial monitor: `stty -F /dev/ttyACM0 115200 raw -echo && cat /dev/ttyACM0`
 3. In `firmware/`, build and flash:
    - cmake --build build/Debug
    - openocd -f board/st_nucleo_f4.cfg -c "program build/Debug/firmware.elf verify reset exit"
@@ -211,74 +212,89 @@ E5V input rating: 4.75 to 5.25 V, at most 500 mA. The speaker amplifier is power
 To go back to USB-only power from the PC: unplug the adaptor, then move JP5 back to U5V. With JP5 on E5V, the PC's USB alone does not power the board.
 
 
-### Step 6. Upload clips and alarms to Flash over USB (M2, commit `e1a0c53`)
+### Step 6. Upload clips and alarms to Flash over USB (M2, commit `a094933`)
 From M2 on, the clips are no longer compiled into the firmware. The PC builds a dataset (clips plus alarm list) and uploads it over the ST-LINK serial port into Flash sectors 6-7 (0x08040000, 256 KiB); the firmware stays in sectors 0-5. The dataset survives reset, reflash and power loss. The alarms are only stored and checked in M2; M3 will ring them.
 
-Wiring and power (as in step 4, back on USB power after step 5):
-| What | Setting |
-|---|---|
-| JP5 (PWR) | U5V; change it only with the board unpowered |
-| Power cable from step 5 | removed from E5V (CN7 pin 6) and GND |
-| PC | USB cable in the ST-LINK connector (CN1): powers the board, flashes it, and carries the upload |
-| Speaker cable | unchanged from step 3: red to 5V (CN7 pin 18), black to GND (CN7 pin 8), white to PA4 (CN7 pin 32) |
-
-The USB cable must carry data, not only power: with a charge-only cable LD1 keeps blinking red and OpenOCD stops with "open failed".
+Uses the same wiring as step 4, on USB power. If the board is still on E5V from step 5, switch back as described at the end of step 5.
 
 ```
- PC                                        Board
- ──                                        ─────
- audio/*.mp3 ─ tools/encode_clip.sh ─► audio/clipN.adpcm
- audio/m2_six.json (clips + alarms)
-   │ vrclock upload: build the dataset
-   ▼
- header │ clip directory │ alarms │ clips
-   │ frames over /dev/ttyACM0, 921600 baud
-   │  START_UPLOAD ────────────────────────► erase sectors 6-7 (about 2 s)
-   │  DATA × n (256 B, body first) ────────► write + read back each piece
-   │  DATA (32 B header, last) ────────────► write header
-   │  FINISH ──────────────────────────────► check CRCs and fields → IDLE or ERROR
-   ▼
- "verified: ..."                           USER button plays the stored clips
+ PC                                       │  Board
+ ──                                       │  ─────
+ audio/alarm_clip_0N.mp3                  │
+   │ tools/encode_clip.sh                 │
+   ▼                                      │
+ audio/clipN.adpcm + audio/m2_six.json    │
+   │ vrclock upload: pack into a dataset  │
+   ▼                                      │
+ header + clip directory + alarms + clips │
+   │ frames over /dev/ttyACM0, 921600 baud│
+   │  START_UPLOAD ───────────────────────┼─► erase sectors 6-7 (about 2 s)
+   │  DATA × n (256 B, body first) ───────┼─► write + read back each piece
+   │  DATA (32 B header, last) ───────────┼─► write header
+   │  FINISH ─────────────────────────────┼─► check CRCs and fields → IDLE or ERROR
+   │                    ◄─────────────────┼── reply: OK + CRC and size
+   ▼                                      │
+ prints "verified: body_crc32 0x...       │   USER button plays the stored clips
+         total N bytes in ... s"          │
 ```
 
 LD2 shows the board state:
 | LD2 | State |
 |---|---|
-| short flash every 2 s | IDLE: a valid dataset is stored |
-| 2 Hz | PLAYING |
+| short flash (50 ms) every 2 s | IDLE: a valid dataset is stored |
+| 2 Hz | PLAYING: a clip is playing (started with USER) |
 | 1 Hz | UPDATING: upload in progress. During the erase it pauses (stays on or off) for about 2 s |
 | 5 Hz | ERROR: no valid dataset (empty, corrupt, or upload interrupted). Upload again |
 
-The firmware no longer prints text on the serial port, and only one program may use /dev/ttyACM0 at a time: stop any cat serial monitor before using vrclock. All vrclock commands run from the repository root with PYTHONPATH=tools; --port and --baud override /dev/ttyACM0 and 921600.
+```
+Receiving works byte by byte with an interrupt:
 
-1. Record up to six clips, each at most 7.9 s (126 ADPCM blocks), and encode them as in step 4, for example:
-   sh tools/encode_clip.sh audio/alarm_clip_01.mp3 clip1
-   sh tools/encode_clip.sh audio/alarm_clip_02.mp3 clip2 0 7.9    (cut a longer recording at 7.9 s)
-2. Describe the dataset in a JSON file in audio/, for example audio/m2_six.json. Clip paths are relative to the JSON file; "clip" in an alarm is the index into "clips":
+PC ──USB──► ST-LINK chip ──UART wire (PA3, USART2 RX)──► USART2
+   → interrupt for each byte → HAL_UART_RxCpltCallback puts it in rx_ring
+   → main loop takes bytes from rx_ring, assembles frames, runs the command 
+```
+1. CubeMX changes: open firmware/firmware.ioc, change the settings below on top of step 1, then GENERATE CODE:
+- a. Connectivity → USART2 → Parameter Settings: Baud Rate 921600 (was 115200 in step 1.6). Word Length, Parity and Stop Bits stay 8, None, 1.
+- b. Connectivity → USART2 → NVIC Settings: tick USART2 global interrupt. The firmware receives each byte with an interrupt into a ring buffer (commit 8818e52).
+- c. System Core → NVIC → NVIC tab:
+   - Priority Group: 4 bits for pre-emption priority 0 bits for subpriority (was 0 bits).
+   - USART2 global interrupt: Preemption Priority 0.
+   - DMA1 stream5 global interrupt: Preemption Priority 1.
+
+   Why: the DAC refill in the DMA1 stream5 interrupt takes over 170 µs. With 0 pre-emption bits USART2 had to wait for it, and at the upload rate received bytes were lost (UART overrun). Now USART2 can interrupt the refill (commit fc1890e).
+- d. Click GENERATE CODE (top right) and close the dialog when it finishes.
+2. Record up to six clips, each at most 7.9 s (126 ADPCM blocks), and encode them as in step 4, for example:
+   - `sh tools/encode_clip.sh audio/alarm_clip_01.mp3 clip1`
+   - `sh tools/encode_clip.sh audio/alarm_clip_02.mp3 clip2 0 7.9`    (cut a longer recording at 7.9 s)
+3. Describe the dataset in a JSON file in audio/, for example audio/m2_six.json. Clip paths are relative to the JSON file; "clip" in an alarm is the index into "clips"; "repeat" is one of these values: once (needs "date"), daily, weekdays, days (needs "days").
+```
    {"clips": ["clip1.adpcm", "clip2.adpcm"],
     "alarms": [{"time": "07:00", "repeat": "daily", "clip": 0},
                {"time": "12:30", "repeat": "days", "days": ["mon", "wed", "fri"], "clip": 1},
                {"time": "18:00", "repeat": "once", "date": "2026-12-24", "clip": 0, "enabled": false}]}
-   repeat is one of once (needs "date"), daily, weekdays, days (needs "days"). Optional check without a board: PYTHONPATH=tools python3 -m vrclock build audio/m2_six.json -o /tmp/dataset.bin
-3. Run the PC-side tests: ctest as in step 4 (7 tests), then PYTHONPATH=tools python3 -m pytest tests/py -q (38 tests). All must pass.
-4. In firmware/, build and flash as in step 4 (6). On a board that never had a dataset, LD2 blinks 5 Hz (ERROR).
-5. Check that the board answers over USB and has no dataset yet. From the repository root, run:
-   - PYTHONPATH=tools python3 -m vrclock ping
-   - PYTHONPATH=tools python3 -m vrclock status
+```
+   Optional check without a board: `PYTHONPATH=tools python3 -m vrclock build audio/m2_six.json -o /tmp/dataset.bin`
+
+4. Run the PC-side tests: ctest as in step 4 (7 tests), then run `PYTHONPATH=tools python3 -m pytest tests/py -q` (40 tests). All must pass.
+5. In firmware/, build and flash as in step 4 (6). On a board that never had a dataset, LD2 blinks 5 Hz (ERROR).
+6. Check that the board answers over USB and has no dataset yet. From the repository root, run:
+   - `PYTHONPATH=tools python3 -m vrclock ping`
+   - `PYTHONPATH=tools python3 -m vrclock status`
 
    Expected: ping prints "protocol 1, vrclock-m2" (the board runs the M2 firmware); status prints "state ERROR, dataset EMPTY" (nothing uploaded yet).
-6. Upload the dataset and check what the board stored. From the repository root, run:
-   - PYTHONPATH=tools python3 -m vrclock upload audio/m2_six.json
-   - PYTHONPATH=tools python3 -m vrclock status
+7. Upload the dataset and check what the board stored. From the repository root, run:
+   - `PYTHONPATH=tools python3 -m vrclock upload audio/m2_six.json`
+   - `PYTHONPATH=tools python3 -m vrclock status`
 
    Expected: upload prints progress lines, then "verified: body_crc32 0x... total N bytes in ... s"; status shows state IDLE, dataset VALID and the same CRC; LD2 flashes every 2 s.
-7. Press USER: the first clip plays (repeating with a 2 s pause); press again to stop; the next press plays the next clip, and after the last clip it starts again at the first. After each upload the first press plays clip 1.
+8. Press USER button: the first clip plays (repeating with a 2 s pause); press again to stop; the next press plays the next clip, and after the last clip it starts again at the first. After each upload the first press plays clip 1.
 
 Expected behaviour in special cases (all checked):
 - upload while a clip plays: "upload failed: START_UPLOAD: BUSY"; playback and the stored dataset are untouched.
-- upload cancelled with Ctrl+C (even during the erase): the board keeps answering ping; after 10 s without data it goes to ERROR (dataset EMPTY). Uploading again fixes it.
-- reset, reflash of the firmware, power off and on: the dataset stays (same CRC).
-- Not tried: unplugging the USB in the middle of an upload on E5V power. For the board this is the same as Ctrl+C; the PC tool may print a traceback instead of a one-line error.
+- upload cancelled with Ctrl+C (even during the erase): vrclock sends ABORT, so the board goes to ERROR (dataset EMPTY) at once and keeps answering ping. If ABORT does not arrive, the board gives up after 10 s without data. Uploading again fixes it.
+- reset, reflash of the firmware, power off and on: the dataset stays (same CRC); you only upload again when you want to change the clips or alarms.
+- serial port error during a vrclock command: vrclock prints one line "error: /dev/ttyACM0: ..." and exits. Close any other program using /dev/ttyACM0 (such as the cat serial monitor), check the cable, and run the command again. An interrupted upload leaves the board in ERROR; upload again.
+- Not tried: unplugging the USB in the middle of an upload on E5V power. For the board this is the same as a Ctrl+C without ABORT (10 s timeout).
 
 Measured (six clips, 6 alarms, 167880 bytes, Debug build):
 | | 115200 baud | 921600 baud |
@@ -290,3 +306,6 @@ Measured (six clips, 6 alarms, 167880 bytes, Debug build):
 Problems found on the board and fixed:
 - Large frames were lost: the DAC refill interrupt (player_fill, over 170 µs) delayed the per-byte USART2 interrupt and the UART overran. CubeMX NVIC: priority group 4 bits pre-emption, DMA1 stream5 priority 1, USART2 0 (commit fc1890e).
 - Each reply waited for the 50 ms serial read timeout on the PC: fixed in tools/vrclock/protocol.py (commit 75b5a2d).
+- Upload at 115200 baud was slow: USART2 and vrclock now default to 921600 baud (commits 33915da, e1a0c53).
+- After an upload the first USER press played clip 2: the clip counter now restarts at clip 1 (commit 731d36b).
+- Final review: Ctrl+C left the board waiting 10 s in UPDATING, and a serial port error printed a Python traceback. vrclock now sends ABORT on cancel and prints a one-line error (commit a094933).

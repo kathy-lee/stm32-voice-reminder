@@ -134,12 +134,12 @@ static void serve_uart(void)
     frame_t frame;
 
     rx_tail++;
-    if (frame_parser_push(&parser, byte, HAL_GetTick(), &frame))
+    if (frame_parser_push(&parser, byte, HAL_GetTick(), &frame))    // a whole frame arrived
     {
-      size_t n = updater_handle(&updater, &frame, !player_is_idle(&player), reply, sizeof reply);
+      size_t n = updater_handle(&updater, &frame, !player_is_idle(&player), reply, sizeof reply);  // run it, build reply
       if (n > 0)
       {
-        HAL_UART_Transmit(&huart2, reply, (uint16_t)n, 100);
+        HAL_UART_Transmit(&huart2, reply, (uint16_t)n, 100);  // send reply right away
       }
     }
   }

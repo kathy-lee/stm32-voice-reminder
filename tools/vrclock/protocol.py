@@ -91,15 +91,15 @@ class Link:
         self.seq = (self.seq + 1) & 0xFF
         frame = encode_frame(cmd, self.seq, payload)
         for _ in range(self.retries + 1):
-            self.transport.write(frame)
+            self.transport.write(frame)     # send one frame
             deadline = self.clock() + (timeout or self.timeout)
-            while self.clock() < deadline:
+            while self.clock() < deadline:      # wait...
                 # Ask only for what is waiting: pyserial's read(n) otherwise
                 # blocks for the whole port timeout until n bytes arrive.
                 waiting = getattr(self.transport, "in_waiting", 0)
                 for rcmd, rseq, rpayload in self.decoder.feed(self.transport.read(waiting or 1)):
-                    if rcmd == cmd | 0x80 and rseq == self.seq:
-                        return rpayload
+                    if rcmd == cmd | 0x80 and rseq == self.seq:     # ...for THIS frame's reply
+                        return rpayload     # only now return
         raise ProtocolError(f"no reply to {COMMAND_NAMES.get(cmd, hex(cmd))}")
 
 
